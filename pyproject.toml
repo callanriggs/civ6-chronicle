@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "civ6chronicle"
+version = "0.1.0"
+description = "Turn a Civilization VI game into an illustrated, citation-grounded history book."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "pydantic>=2.7",
+    "typer>=0.12",
+    "anthropic>=2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+chronicle = "civ6chronicle.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/civ6chronicle"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: needs real save files (set CIV6_SAVES_DIR)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
