@@ -18,7 +18,7 @@ from .save import container as c
 from .save.cities import read_cities
 from .save.container import SaveContainer
 from .save.diplomacy import read_diplomacy, read_wars
-from .save.moments import read_moments
+from .save.moments import check_subjects, read_moments
 from .save.players import current_turn, read_players, read_turn_table
 from .save.summary import read_stats
 from .save.tiles import TileReader
@@ -77,6 +77,13 @@ def parse_save(path: str | Path, *, lookups: Lookups | None = None, include_tile
     stats = attempt("stats", lambda: read_stats(save.body, turn), [])
     size = (map_data.width, map_data.height) if map_data else (0, 0)
     moments = attempt("moments", lambda: read_moments(save.body, lookups, turn, size), [])
+    problem = check_subjects(moments, lookups)
+    if problem:
+        warnings.append(
+            f"moments: {problem}, so the lookups were built for other game rules; wonder, great person and "
+            "religion names are left out. Load this game, then rerun scripts/build_lookups.py."
+        )
+        moments = [m.model_copy(update={"subjects": {}}) for m in moments]
 
     if map_data:
         tiles = Counter(t.owner for t in map_data.tiles if t.owner is not None)

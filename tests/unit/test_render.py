@@ -266,3 +266,60 @@ def test_find_browser_reports_a_missing_browser(tmp_path: Path) -> None:
     fake = tmp_path / "chrome.exe"
     fake.write_bytes(b"")
     assert find_browser(fake) == fake
+
+
+def test_refresh_restores_rejected_claims_the_data_now_supports() -> None:
+    from civ6chronicle.write.model import RejectedClaim
+    from civ6chronicle.write.sources import refresh
+
+    def event(eid: str, key: str, summary: str) -> Event:
+        return Event(id=eid, key=key, turn=3, type="MOMENT", actors=[0], summary=summary, sources=["x"])
+
+    chapter = Chapter(
+        number=1,
+        title="",
+        era="Ancient Era",
+        turn_start=1,
+        turn_end=9,
+        key_events=[],
+        storylines=[],
+        facts=[],
+        event_count=2,
+    )
+    first = "Spain was the first in the world to find a new continent."
+    late = "Spain was the first in the world to sail."
+    written = WrittenChapter(
+        number=1,
+        era="Ancient Era",
+        turn_start=1,
+        turn_end=9,
+        title="T",
+        paragraphs=[[Claim(text="Spain founded Madrid.", cites=["E0001"])]],
+        rejected=[
+            RejectedClaim(
+                paragraph=0, text=first, cites=["E0002"], reasons=["world first"], kept_paragraph=0, position=0
+            ),
+            RejectedClaim(
+                paragraph=0, text=late, cites=["E0003"], reasons=["world first"], kept_paragraph=0, position=1
+            ),
+        ],
+        usage=Usage(model="test"),
+    )
+    book = Book(title="B", chapters=[written], sources={"E0001": "a", "E0002": "b", "E0003": "c"})
+    events = [
+        event("E0001", "a", "Spain founded Madrid."),
+        # The continent moment's summary now says it was a world first; sailing's still doesn't.
+        event("E0002", "b", "Spain: First Discovery of a New Continent. (the first in the world)"),
+        event("E0003", "c", "Spain: First Ship."),
+    ]
+    log = EventLog(
+        game=GameInfo(turn=10), players=PLAYERS, saves=[], turns_with_saves=[], events=events, ongoing_wars=[], notes=[]
+    )
+    story = Story(
+        game=log.game, players=PLAYERS, protagonist=0, importance={}, reasons={}, storylines=[], facts=[],
+        chapters=[chapter],
+    )  # fmt: skip
+    fresh, warnings = refresh(book, log, story)
+    assert [c.text for c in fresh.chapters[0].paragraphs[0]] == [first, "Spain founded Madrid."]
+    assert [r.text for r in fresh.chapters[0].rejected] == [late]
+    assert any("restored" in w for w in warnings)

@@ -268,3 +268,66 @@ def test_elimination_from_score_history() -> None:
     (ev,) = by_type(log, "PLAYER_ELIMINATED")
     assert ev.actors == [3] and ev.turn == 8 and ev.turn_range is None
     assert ev.summary == "Maori was eliminated before founding a single city."
+
+
+def test_moments_name_what_was_built_earned_and_founded() -> None:
+    snap = history_snapshot()
+    named = {
+        7: {"BUILDING": "BUILDING_STONEHENGE"},
+        8: {"RELIGION": "RELIGION_BUDDHISM", "GREAT_PERSON_INDIVIDUAL": "GREAT_PERSON_INDIVIDUAL_SIDDHARTHA_GAUTAMA"},
+    }
+    snap = snap.model_copy(
+        update={
+            "moments": [m.model_copy(update={"subjects": named.get(m.id, {})}) for m in snap.moments]
+            + [
+                Moment(
+                    id=12,
+                    type="MOMENT_GREAT_PERSON_CREATED_GAME_ERA",
+                    turn=46,
+                    player=0,
+                    subjects={"GREAT_PERSON_INDIVIDUAL": "GREAT_PERSON_INDIVIDUAL_EUCLID"},
+                ),
+                Moment(
+                    id=13,
+                    type="MOMENT_FIND_NATURAL_WONDER",
+                    name="Discovery of a Natural Wonder",
+                    turn=47,
+                    player=1,
+                    subjects={"FEATURE": "FEATURE_ULURU"},
+                ),
+            ]
+        }
+    )
+    log = detect_events(snap, [])
+    summaries = {e.type: e.summary for e in log.events if e.type != "MOMENT"}
+    assert summaries["WONDER_BUILT"] == "Egypt completed Stonehenge in Thebes."
+    assert summaries["RELIGION_FOUNDED"] == (
+        "Japan founded Buddhism through Siddhartha Gautama, the first in the world."
+    )
+    assert summaries["GREAT_PERSON_EARNED"] == "Korea earned Euclid, a Great Scientist."
+    (wonder,) = by_type(log, "WONDER_BUILT")
+    assert wonder.details["wonder"] == "Stonehenge"
+    found = next(e for e in by_type(log, "MOMENT") if e.details["moment_type"] == "MOMENT_FIND_NATURAL_WONDER")
+    assert found.summary == "Japan: Discovery of a Natural Wonder (Uluru)."
+    assert found.details["natural_wonder"] == "Uluru"
+
+
+def test_city_state_city_first_seen_after_capture_is_a_capture() -> None:
+    # City-states' cities are not in the register: Brussels first appears as Korea's record.
+    players = [*PLAYERS[:3], PLAYERS[3].model_copy(update={"alive": False})]
+    snap = snapshot(
+        40,
+        players=players,
+        owners=[0, None, None, None, None, None, None, 0, None, None, None, None],
+        cities=[city(0, "Seoul", 0, 0), city(1, "Brussels", 0, 7)],
+        stats=[
+            counter("TOTALCITIESBUILT", [(0, 1)]),
+            counter("TOTALCITIESCAPTURED", [(0, 30)]),
+            counter("TOTALCITIESLOST", [(10, 30)]),
+        ],
+    )
+    log = detect_events(snap, [])
+    assert [e.city for e in by_type(log, "CITY_FOUNDED")] == ["Seoul"]
+    (capture,) = by_type(log, "CITY_CAPTURED")
+    assert (capture.city, capture.turn, capture.actors) == ("Brussels", 30, [0, 10])
+    assert capture.summary == "Korea captured Brussels, the city of the city-state of Brussels."

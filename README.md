@@ -4,24 +4,22 @@
 
 It reads the game's autosaves, works out what happened and when (cities founded and captured, wars, wonders, religions, eras, eliminations), and has Claude write one chapter per era. Every sentence cites the events it's based on, and plain code checks each citation before it reaches the page. The book comes with a border map at the end of every era and charts of the whole game, as a web page, a PDF or an EPUB.
 
-<!-- Screenshots go here once the next full game is rendered. Same layout as SpotOn:
 <table>
   <tr>
     <td align="center" valign="top" width="33%">
-      <img src="docs/screenshots/chapter.png" width="260" alt="..."><br>
-      <sub><b>Chapters.</b> ...</sub>
+      <img src="docs/screenshots/chapter.png" width="260" alt="Chapter 3, The Golden Age of Philip II: paragraphs about the Medieval Era with numbered citations after each sentence"><br>
+      <sub><b>Chapters.</b> One per era, written by Claude. Every sentence cites the events behind it.</sub>
     </td>
     <td align="center" valign="top" width="33%">
-      <img src="docs/screenshots/era-map.png" width="260" alt="..."><br>
-      <sub><b>Era maps.</b> ...</sub>
+      <img src="docs/screenshots/era-map.png" width="260" alt="Hex map of the known world at turn 99, with each civilization's territory in its own colour and every city labelled"><br>
+      <sub><b>Era maps.</b> Borders and cities at the end of each era, read from the save.</sub>
     </td>
     <td align="center" valign="top" width="33%">
-      <img src="docs/screenshots/charts.png" width="260" alt="..."><br>
-      <sub><b>Charts.</b> ...</sub>
+      <img src="docs/screenshots/charts.png" width="260" alt="Line chart of each civilization's score over 99 turns, with the Ancient, Classical and Medieval eras shaded"><br>
+      <sub><b>Charts.</b> The game's own per-turn stats, with eras as bands.</sub>
     </td>
   </tr>
 </table>
--->
 
 ---
 
@@ -44,6 +42,7 @@ Three formats come from the same parts:
 ## The interesting problems
 
 - **An undocumented binary format.** A `.Civ6Save` is a header, then a zlib-compressed body of tagged sections. The parser reads players, every map tile and its owner, the city register, diplomacy, war declarations, the historic-moments timeline and the game's per-turn stats. Anything unreadable becomes a warning, not a crash. [docs/save-format.md](docs/save-format.md) records what's known, including what isn't.
+- **Numbers that point into the rules.** Each historic moment says what it's about (*which* wonder, great person, religion or pantheon belief), but as a row number in the game's rules database, not a name. Which row is which depends on the DLC and game mode in use. The decoding was checked against the game's own era rules: all 22 wonder and great-person moments in a 100-turn game agree. Every save is checked again on parsing. If a wonder decodes to something that isn't a wonder, or a religion's founder to someone who isn't a Great Prophet, the parser leaves all the names out instead of printing wrong ones.
 - **History from snapshots.** A save holds the present, not a log. Most history comes from the latest save alone: the game keeps per-turn counters (cities founded, captured, razed, wonders, great people), a city register that keeps old records when cities change hands, war declarations and the moments timeline. Counters and moments describing the same thing are merged into one event with both sources. Peace, alliances, denunciations, suzerains, territory and eliminations only exist as current state, so they come from comparing consecutive saves.
 - **Exact turns when you can't see them.** A counter says *that* a city was founded in a turn window, the register says *which* city, and comparing saves says *when* its record first appeared. Intersecting the three narrows most events to one turn. When it can't, the event keeps an honest turn range.
 - **Not everyone with no land is dead.** The Māori start at sea with no cities, so "owns nothing" isn't elimination. The game stops recording a player's score when they're eliminated, so that's the signal: the Māori in the test game were eliminated on turn 8 without founding a city.
@@ -52,9 +51,9 @@ Three formats come from the same parts:
   - names a civilization, leader or city that none of its citations involve;
   - mentions a turn none of its citations happened on;
   - claims a world first that wasn't one. The game separates "first in the world" from "first for this civilization", and the model kept blurring them.
-- **Citations that survive better detection.** Event IDs are numbered in turn order, so finding one new event shifts every later ID. A book records the stable key behind every ID it cites. When the event log is rebuilt, rendering maps each citation to its new ID and validates every claim again. Anything the data no longer supports is left out, with a warning. That's how two sentences about the eliminated Māori "lagging far behind" were caught after the fact.
+- **Citations that survive better detection.** Event IDs are numbered in turn order, so finding one new event shifts every later ID. A book records the stable key behind every ID it cites. When the event log is rebuilt, rendering maps each citation to its new ID and validates every claim again. Anything the data no longer supports is left out, with a warning. That's how two sentences about the eliminated Māori "lagging far behind" were caught after the fact. It works the other way too: two true sentences about world firsts, rejected because the game's own wording didn't say "world", came back for free once that wording was fixed.
 - **Choosing what matters.** Every event gets an importance score from 0 to 100, with its reasons recorded. Capitals, world firsts, major civilizations and your own civilization count for more, and historic moments use the game's own era-score rating. Wars are rebuilt into conflicts from declarations, captures and peace. Each chapter gets its key events, active storylines and facts.
-- **Paying for it carefully.** By default, writing only estimates the cost, using the free token-counting endpoint. Responses are cached by request, so re-running is free. A cost cap stops the run before any request that could exceed it. A two-chapter, 40-turn game cost US$0.08.
+- **Paying for it carefully.** By default, writing only estimates the cost, using the free token-counting endpoint. Responses are cached by request, so re-running is free. A cost cap stops the run before any request that could exceed it. A 100-turn game, three chapters long, cost US$0.17.
 - **Hex maps that aren't mirrored.** Civ VI uses offset rows of pointy-top hexes, with odd rows shifted east, row 0 in the south, and wrapping east to west. The neighbour maths matches Civ6EGRM's, and tiles of each kind are merged into one SVG path, which keeps a 4,500-tile map small.
 
 ## Architecture
@@ -146,7 +145,7 @@ For `render`, `--browser` (or `CHRONICLE_BROWSER`) picks the browser that prints
 
 ### Regenerating name lookups
 
-`src/civ6chronicle/data/lookups.json` maps the game's type hashes to names. Rerun this after a game patch or new DLC:
+`src/civ6chronicle/data/lookups.json` maps the game's type hashes to names, and holds the rules tables that moment parameters point into. Rerun this after a game patch or new DLC. Because the game's database cache only holds the rules of the game loaded last, load the game you want a book of first (opening any of its saves is enough). New tables are merged with the existing file, so no names are lost.
 
 ```bash
 python scripts/build_lookups.py   # defaults to the standard Steam and cache locations
@@ -168,7 +167,7 @@ The unit tests cover the parser, event detection, story planning, validation (wi
 
 ## Roadmap
 
-- Name the specific wonder, great person or religion behind each event. These are detected but not decoded yet.
+- Read player-named (custom) religions. The game stores their names apart from the rules.
 
 ## Credits
 

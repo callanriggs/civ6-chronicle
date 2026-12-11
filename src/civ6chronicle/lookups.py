@@ -24,6 +24,16 @@ class Lookups:
             k: (e, i) for k, (e, i) in data.get("moment_scores", {}).items()
         }
         self.map_sizes: dict[str, tuple[int, int]] = {k: (w, h) for k, (w, h) in data.get("map_sizes", {}).items()}
+        # Tables whose rows some save fields refer to by position (e.g. "BUILDING" -> building types).
+        self.rows: dict[str, list[str]] = data.get("rows", {})
+        self.great_person_classes: dict[str, str] = data.get("great_person_classes", {})
+        self.wonders: set[str] = set(data.get("wonders", []))
+        self.natural_wonders: set[str] = set(data.get("natural_wonders", []))
+
+    def row_type(self, table: str, index: int) -> str | None:
+        """Type at a row position, e.g. ``row_type("BUILDING", 50)`` -> ``BUILDING_PYRAMIDS``."""
+        rows = self.rows.get(table)
+        return rows[index] if rows and 0 <= index < len(rows) else None
 
     def type_of(self, hash_: int) -> str | None:
         """Type name for a hash (signed or unsigned), e.g. ``TERRAIN_GRASS``."""

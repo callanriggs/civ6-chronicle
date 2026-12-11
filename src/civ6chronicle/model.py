@@ -101,6 +101,12 @@ class Moment(BaseModel):
     y: int | None = None
     city_name: str | None = None
     era_raw: int | None = Field(None, description="Undecoded era field.")
+    data: dict[str, int] = Field(
+        default_factory=dict, description="Raw parameters, e.g. {'BUILDING': 50}: a row number or a player slot."
+    )
+    subjects: dict[str, str] = Field(
+        default_factory=dict, description="Parameters decoded to types, e.g. {'BUILDING': 'BUILDING_PYRAMIDS'}."
+    )
 
 
 class SaveSnapshot(BaseModel):

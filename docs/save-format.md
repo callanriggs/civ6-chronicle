@@ -119,15 +119,41 @@ Each record contains a fixed block:
 
 `[u32 moment hash][i32 turn][i32 x][i32 y][i32 player][i32 id][u32 era?]`
 
-x/y are -9999 when the moment has no map location. A variable parameter area follows the
-block and may hold a `LOC_CITY_NAME_*`. IDs are stable across saves of the same game. The
-turn-523 test save held 1,863 moments.
+x/y are -9999 when the moment has no map location. IDs are stable across saves of the same
+game. The turn-523 test save held 1,863 moments.
+
+The parameters follow: one unknown byte, a u32 count, then that many pairs:
+
+`[u32 MOMENT_DATA_* key hash][i32 value]`
+
+Keys include `MOMENT_DATA_BUILDING`, `_GREAT_PERSON_INDIVIDUAL`, `_RELIGION`, `_BELIEF`,
+`_FEATURE`, `_DISTRICT`, `_UNIT`, `_TECHNOLOGY`, `_CIVIC`, `_GOVERNMENT` and `_CONTINENT`. Their
+values are **row numbers**, not hashes: the row's position (by `rowid`) in that table of the
+rules database the game was played with (`Buildings`, `GreatPersonIndividuals`, `Religions`...).
+`_TARGET_PLAYER` and `_CITY_STATE_PLAYER` hold player slots. After the pairs, a
+`LOC_CITY_NAME_*` string often names the moment's city. A few moment types (e.g. "city built
+near a floodable river") don't follow this layout; their parameters are skipped.
+
+How this was checked, on a 100-turn game: each wonder moment says whether the wonder belongs
+to the current era or an earlier one, and each great-person moment says the same of the
+person. Read as row numbers, all 22 agreed with the eras in the database; shifted by one row
+either way, only 12 and 15 did. The other values fit too: India's unique unit decoded to the
+Varu and Russia's unique district to the Lavra, natural-wonder moments to natural wonders,
+pantheon moments to pantheon beliefs and religion founders to Great Prophets.
+
+Row numbers depend on the game's DLC and rules, and the game's database cache only holds the
+rules of the game loaded last. So the parser checks every save: wonder moments must decode
+to wonders, religion founders to Great Prophets and natural-wonder moments to natural
+wonders. If any doesn't, no parameter in that save is decoded, and a warning says to load the
+game and rebuild the lookups.
 
 ## 4. Open questions
 
-- **Which wonder / great person / religion a moment or counter refers to.** The moment
-  parameters use hashed keys whose values are not type hashes (possibly database row
-  indexes). Wonder moments carry x/y, so the wonder's tile is known.
+- **City-states' cities** are not in the city register. One appears there only once a
+  civilization takes it, so a capture of a city-state's city is recognised from the capture
+  and loss counters plus the city's name.
+- **Custom religion names** (`RELIGION_CUSTOM_*`) are typed by the player and stored
+  elsewhere.
 - **The era field** in moment records (not a type hash).
 - **The 0x0B header type**, the trailer, and the unnamed tile fields.
 - **Which game a save belongs to.** The GUID at the start of the main block was identical

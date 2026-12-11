@@ -107,13 +107,21 @@ class Validator:
         kept: list[list[Claim]] = []
         rejected: list[RejectedClaim] = []
         for i, paragraph in enumerate(draft.paragraphs):
-            good = []
+            good: list[Claim] = []
+            mine: list[RejectedClaim] = []
             for claim in paragraph.claims:
                 reasons = self.check(claim, allowed)
                 if reasons:
-                    rejected.append(RejectedClaim(paragraph=i, text=claim.text, cites=claim.cites, reasons=reasons))
+                    mine.append(
+                        RejectedClaim(
+                            paragraph=i, text=claim.text, cites=claim.cites, reasons=reasons, position=len(good)
+                        )
+                    )
                 else:
                     good.append(claim)
+            for r in mine:
+                r.kept_paragraph = len(kept) if good else None
+            rejected.extend(mine)
             if good:
                 kept.append(good)
         return kept, rejected

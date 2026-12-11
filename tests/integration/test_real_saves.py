@@ -128,8 +128,10 @@ def test_event_log(folder: Path):
     assert count("WONDER_BUILT") >= total("TOTALWONDERSBUILT")
     assert count("RELIGION_FOUNDED") >= total("TOTALRELIGIONSFOUNDED")
     assert count("PANTHEON_FOUNDED") >= total("TOTALPANTHEONSFOUNDED")
-    # Every city on the map has a founding, and every capture counter is used.
-    assert count("CITY_FOUNDED") >= len({c.location for c in latest.cities})
+    # Every city on the map has a founding (or, for a city-state's city, which is not in the
+    # register until a civilization takes it, a capture), and every capture counter is used.
+    taken = sum(1 for e in log.events if e.details.get("first_record_after_capture"))
+    assert count("CITY_FOUNDED") + taken >= len({c.location for c in latest.cities})
     captured_events = [
         e
         for e in log.events

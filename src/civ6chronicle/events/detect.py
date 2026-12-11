@@ -15,8 +15,18 @@ from pathlib import Path
 from ..model import Player, SaveSnapshot
 from ..parse import parse_save
 from .diff import TurnState, at_war, diff_events, register_windows
-from .history import history_events
+from .history import SUBJECT_KEYS, history_events
 from .model import TYPE_ORDER, Event, EventLog
+
+SUBJECT_DETAILS = {*SUBJECT_KEYS.values(), "building", "feature", "founder"}
+
+# Wonders whose names read without "the" ("completed Stonehenge", not "the Stonehenge").
+NO_ARTICLE = {
+    "Angkor Wat", "Big Ben", "Broadway", "Chichen Itza", "Cristo Redentor", "Etemenanki", "Great Zimbabwe",
+    "Hagia Sophia", "Huey Teocalli", "Jebel Barkal", "Kilwa Kisiwani", "Kotoku-in", "Machu Picchu",
+    "Mont St. Michel", "Oxford University", "Petra", "St. Basil's Cathedral", "Stonehenge", "Torre de Belém",
+    "Universidad de Salamanca",
+}  # fmt: skip
 
 CITY_TYPES = {"CITY_FOUNDED", "CITY_CAPTURED", "CITY_TRANSFERRED"}
 
@@ -119,7 +129,6 @@ def detect_events(latest: SaveSnapshot, states: list[TurnState], saves: list[str
                 f"{len(gaps)} gaps between saves; events in gaps have a turn range: "
                 + ", ".join(f"{a}->{b}" for a, b in gaps[:10])
             )
-    notes.append("Which wonder, great person or religion an event refers to is not decoded yet.")
 
     return EventLog(
         game=latest.game,
@@ -155,7 +164,11 @@ def describe(ev: Event, players: dict[int, Player]) -> str:
             site = d.get("refounded_on_site_of")
             text = f"{a} founded {city}" + (f" on the site of the lost city of {site}." if site else ".")
         case "CITY_CAPTURED":
-            text = f"{a} captured {city} from {b}."
+            loser = players.get(ev.actors[1]) if len(ev.actors) > 1 else None
+            if loser and loser.kind == "city_state" and city == b:
+                text = f"{a} captured {city}, the city of the city-state of {b}."
+            else:
+                text = f"{a} captured {city} from {b}."
         case "CITY_RAZED":
             if not b:
                 text = f"{a} lost {city}; the city no longer exists." + (
@@ -187,13 +200,22 @@ def describe(ev: Event, players: dict[int, Player]) -> str:
                 else f"{name(old)} lost its suzerainty over {cs}."
             )
         case "WONDER_BUILT":
-            text = f"{a} completed a wonder{in_city}."
+            wonder = d.get("wonder")
+            what = (wonder if wonder in NO_ARTICLE else f"the {wonder}") if wonder else "a wonder"
+            text = f"{a} completed {what}{in_city}."
         case "GREAT_PERSON_EARNED":
-            text = f"{a} earned a great person{in_city}."
+            if d.get("great_person"):
+                kind = f", a {d['great_person_class']}" if d.get("great_person_class") else ""
+                text = f"{a} earned {d['great_person']}{kind}{',' if kind and ev.city else ''}{in_city}."
+            else:
+                text = f"{a} earned a great person{in_city}."
         case "PANTHEON_FOUNDED":
-            text = f"{a} founded a pantheon{first}."
+            belief = f" ({d['belief']})" if d.get("belief") else ""
+            text = f"{a} founded a pantheon{belief}{first}."
         case "RELIGION_FOUNDED":
-            text = f"{a} founded a religion{first}."
+            what = d.get("religion") or "a religion"
+            by = f" through {d['founder']}" if d.get("founder") else ""
+            text = f"{a} founded {what}{by}{first}."
         case "ERA_STARTED":
             ages = d.get("ages", {})
             special = [f"{name(int(s))} ({age} age)" for s, age in ages.items() if age != "normal"]
@@ -203,8 +225,15 @@ def describe(ev: Event, players: dict[int, Player]) -> str:
         case "PLAYER_ELIMINATED":
             text = f"{a} was eliminated" + (" before founding a single city." if d.get("never_founded_a_city") else ".")
         case "MOMENT":
-            text = f"{a}: {d.get('name') or d.get('moment_type')}{in_city}."
+            about = [v for k, v in d.items() if k in SUBJECT_DETAILS]
+            about_text = f" ({', '.join(about)})" if about else ""
+            text = f"{a}: {d.get('name') or d.get('moment_type')}{about_text}{in_city}."
             mtype = d.get("moment_type", "")
+            if mtype.endswith("SUZERAIN_FIRST_IN_WORLD"):
+                # "First in world" here means the first suzerain that city-state ever had.
+                text += " (the first suzerain this city-state ever had, not a world first)"
+            elif mtype.endswith("FIRST_IN_WORLD") and "world" not in text.lower():
+                text += " (the first in the world)"
             if "FIRST" in mtype and not mtype.endswith("IN_WORLD"):
                 text += f" (a first for {a}, not for the world)"
         case _:

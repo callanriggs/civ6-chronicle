@@ -24,6 +24,7 @@ WOODS = 0x0A220944
 SKI_RESORT = 0x7F41B51E
 GOODY_HUT = 0x557ACD68
 MOMENT_RELIGION, MOMENT_WONDER = 0x11111111, 0x22222222
+DATA_BUILDING, DATA_PERSON, DATA_RELIGION = 0x33333333, 0x44444444, 0x55555555
 
 
 def lookups() -> Lookups:
@@ -37,7 +38,20 @@ def lookups() -> Lookups:
                 str(SKI_RESORT): ["IMPROVEMENT_SKI_RESORT", "KIND_IMPROVEMENT"],
                 str(GOODY_HUT): ["IMPROVEMENT_GOODY_HUT", "KIND_IMPROVEMENT"],
                 str(MOMENT_RELIGION): ["MOMENT_RELIGION_FOUNDED", "KIND_MOMENT"],
-                str(MOMENT_WONDER): ["MOMENT_WONDER_BUILT", "KIND_MOMENT"],
+                str(MOMENT_WONDER): ["MOMENT_BUILDING_CONSTRUCTED_GAME_ERA_WONDER", "KIND_MOMENT"],
+                str(DATA_BUILDING): ["MOMENT_DATA_BUILDING", "KIND_MOMENT_DATA"],
+                str(DATA_PERSON): ["MOMENT_DATA_GREAT_PERSON_INDIVIDUAL", "KIND_MOMENT_DATA"],
+                str(DATA_RELIGION): ["MOMENT_DATA_RELIGION", "KIND_MOMENT_DATA"],
+            },
+            "rows": {
+                "BUILDING": ["BUILDING_MONUMENT", "BUILDING_PYRAMIDS"],
+                "GREAT_PERSON_INDIVIDUAL": ["GREAT_PERSON_INDIVIDUAL_EUCLID", "GREAT_PERSON_INDIVIDUAL_ZOROASTER"],
+                "RELIGION": ["RELIGION_PANTHEON", "RELIGION_BUDDHISM"],
+            },
+            "wonders": ["BUILDING_PYRAMIDS"],
+            "great_person_classes": {
+                "GREAT_PERSON_INDIVIDUAL_EUCLID": "GREAT_PERSON_CLASS_SCIENTIST",
+                "GREAT_PERSON_INDIVIDUAL_ZOROASTER": "GREAT_PERSON_CLASS_PROPHET",
             },
             "names": {"TERRAIN_GRASS": "Grassland", "MOMENT_RELIGION_FOUNDED": "Religion Founded"},
             "city_names": {"LOC_CITY_NAME_KYOTO": "Kyoto"},
@@ -137,9 +151,18 @@ def summary(datasets: list[tuple[str, int, list[tuple[int, int, int]]]]) -> byte
 
 
 def moment(
-    type_hash: int, turn: int, player: int, moment_id: int, x: int = -9999, y: int = -9999, city_tag: str | None = None
+    type_hash: int,
+    turn: int,
+    player: int,
+    moment_id: int,
+    x: int = -9999,
+    y: int = -9999,
+    city_tag: str | None = None,
+    data: tuple[tuple[int, int], ...] | list[tuple[int, int]] = (),
 ) -> bytes:
-    params = b"\x00" * 8
+    """Fixed block, one unknown byte, a parameter count and (key, value) pairs, then the city name."""
+    params = b"\x00" + struct.pack("<I", len(data)) + b"".join(struct.pack("<Ii", k, v) for k, v in data)
+    params += b"\x00" * 3
     if city_tag:
         params += struct.pack("<I", len(city_tag)) + city_tag.encode()
     return b"\xaa" * 12 + struct.pack("<IiiiiiI", type_hash, turn, x, y, player, moment_id, 0) + params

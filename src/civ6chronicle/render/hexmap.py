@@ -21,6 +21,7 @@ SVG_NS = "http://www.w3.org/2000/svg"
 SIZE = 6.0  # hex radius in SVG units
 W = math.sqrt(3) * SIZE  # hex width
 ROW = 1.5 * SIZE  # vertical distance between rows
+CITY_FONT, TERRITORY_FONT = 6.0, 8.5  # label sizes in SVG units, as set in the page's CSS
 CORNERS = [(math.cos(math.radians(a)) * SIZE, math.sin(math.radians(a)) * SIZE) for a in (30, 90, 150, 210, 270, 330)]
 # Neighbor direction -> the two corners of the shared edge (corner indexes into CORNERS; y grows downward).
 EDGE = {"E": (5, 0), "SE": (0, 1), "SW": (1, 2), "W": (2, 3), "NW": (3, 4), "NE": (4, 5)}
@@ -145,23 +146,37 @@ def render_map(snap: SaveSnapshot, players: list[Player], slots: dict[int, str],
         out.append(f'<circle class="city" cx="{cx:.1f}" cy="{cy:.1f}" r="2.6"><title>{escape(c.name)}</title></circle>')
         out.append(f'<text class="city-label" x="{cx:.1f}" y="{cy - 4.5:.1f}">{escape(c.name)}</text>')
 
-    # Territory labels: civilization name at the owned tile nearest the territory's center,
-    # preferring tiles clear of every city's dot and name.
+    # Territory labels: civilization name at the owned tile nearest the territory's center
+    # whose label box overlaps no city's dot or name and no other territory label.
     # (City-states' cities are not in the city register, so their territory label is their name.)
-    def clear_of_cities(p: tuple[float, float]) -> bool:
-        return all(abs(p[0] - qx) > 2.2 * W or abs(p[1] - qy) > 1.6 * ROW for qx, qy in city_points)
+    Box = tuple[float, float, float, float]
+
+    def text_box(x: float, baseline: float, text: str, size: float, per_char: float) -> Box:
+        half = len(text) * size * per_char / 2
+        return (x - half, baseline - size * 0.8, x + half, baseline + size * 0.25)
+
+    def overlaps(a: Box, b: Box, gap: float = 1.0) -> bool:
+        return a[0] < b[2] + gap and b[0] < a[2] + gap and a[1] < b[3] + gap and b[1] < a[3] + gap
+
+    taken: list[Box] = []
+    for c, (cx, cy) in zip(cities, city_points, strict=True):
+        taken.append((cx - 3, cy - 3, cx + 3, cy + 3))
+        taken.append(text_box(cx, cy - 4.5, c.name, CITY_FONT, 0.56))
 
     for owner, pts in owned.items():
         if len(pts) < 3:
             continue
-        mx, my = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
-        candidates = [p for p in pts if clear_of_cities(p)]
-        if candidates:
-            lx, ly = min(candidates, key=lambda p: (p[0] - mx) ** 2 + (p[1] - my) ** 2)
-        else:  # a small territory crowded by its city: label it just below
-            lx, ly = mx, max(p[1] for p in pts) + SIZE * 0.6
         kind = "cs" if slots[owner] == "city_state" else "civ"
         label = names[owner]
+        size, per_char = (CITY_FONT, 0.68) if kind == "cs" else (TERRITORY_FONT, 0.74)
+        mx, my = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        boxes = {p: text_box(p[0], p[1] + 9, label, size, per_char) for p in pts}
+        clear = [p for p in pts if not any(overlaps(boxes[p], t) for t in taken)]
+        if clear:
+            lx, ly = min(clear, key=lambda p: (p[0] - mx) ** 2 + (p[1] - my) ** 2)
+        else:  # a small territory crowded by its city: label it just below
+            lx, ly = mx, max(p[1] for p in pts) + SIZE * 0.6
+        taken.append(text_box(lx, ly + 9, label, size, per_char))
         out.append(f'<text class="terr-label terr-{kind}" x="{lx:.1f}" y="{ly + 9:.1f}">{escape(label)}</text>')
 
     out.append(f"</svg><figcaption>{escape(caption)}</figcaption></figure>")

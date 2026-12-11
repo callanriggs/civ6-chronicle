@@ -279,3 +279,27 @@ def test_estimate_recognises_cached_chapters(tmp_path: Path) -> None:
     assert [row["cached"] for row in writer.estimate()] == [False, False]
     writer.write()
     assert [row["cached"] for row in writer.estimate()] == [True, True]  # chapter 2 uses chapter 1's real summary
+
+
+def test_rejected_claims_record_where_they_were_written() -> None:
+    from civ6chronicle.write.model import ChapterDraft
+    from civ6chronicle.write.model import Paragraph as DraftParagraph
+
+    log, story = log_fixture(), story_fixture()
+    draft = ChapterDraft(
+        title="T",
+        paragraphs=[
+            DraftParagraph(claims=[Claim(text="Nothing cited.", cites=[])]),
+            DraftParagraph(
+                claims=[
+                    Claim(text="Also nothing.", cites=[]),
+                    *[Claim(text=e.summary, cites=[e.id]) for e in log.events[:1]],
+                    Claim(text="Nothing again.", cites=[]),
+                ]
+            ),
+        ],
+        summary_for_next_chapter="",
+    )
+    kept, rejected = Validator(log, story).apply(draft, {e.id for e in log.events})
+    assert len(kept) == 1
+    assert [(r.paragraph, r.kept_paragraph, r.position) for r in rejected] == [(0, None, 0), (1, 0, 0), (1, 0, 1)]

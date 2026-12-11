@@ -16,6 +16,9 @@ A save carries a lot of history, not just the current state:
   no matching counter are dated by the records around them, because the
   register is in time order.
 * **War declarations**, with attacker, defender and turn.
+
+Moments also name what they are about (which wonder, great person, religion,
+pantheon belief, natural wonder...), and those names go into the event details.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable
 
+from ..lookups import default_lookups
 from ..model import City, Moment, SaveSnapshot
 from .model import Event, EventType
 
@@ -123,12 +127,50 @@ def city_events(snap: SaveSnapshot, used_moments: set[int]) -> list[Event]:
     turns: dict[int, int] = {}  # register_index -> exact turn
     sources: dict[int, list[str]] = defaultdict(list)
 
+    # Capture pairs: a "captured" row and a "lost" row on the same turn.
+    cap_ds, captured = stat_units(snap, "TOTALCITIESCAPTURED")
+    _, lost = stat_units(snap, "TOTALCITIESLOST")
+    capture_pairs: list[tuple[int, int, int]] = []  # (turn, capturer, loser)
+    losers_by_turn: dict[int, list[int]] = defaultdict(list)
+    for p, t in lost:
+        losers_by_turn[t].append(p)
+    for p, t in captured:
+        loser = losers_by_turn[t].pop(0) if losers_by_turn[t] else -1
+        capture_pairs.append((t, p, loser))
+    unused_pairs = list(capture_pairs)
+
+    def take_pair(capturer: int | None, loser: int) -> tuple[int, int, int] | None:
+        for pair in unused_pairs:
+            if pair[1] == capturer and pair[2] in (loser, -1):
+                unused_pairs.remove(pair)
+                return pair
+        return None
+
+    # City-states' own cities are not in the register: one shows up only once a major
+    # civilization takes it, as a first record that looks like a founding. A capture
+    # from a player with no records, of a city with that player's name, is that.
+    changes: list[tuple[City, City | None, str, int]] = []  # (record, previous record, kind, loser)
+    in_register = {rec.owner for rec in records}
+    names = {p.slot: p.civilization_name for p in snap.players}
+    captured_firsts: set[int | None] = set()
+    for recs in by_location.values():
+        rec = recs[0]
+        for pair in unused_pairs:
+            turn, capturer, loser = pair
+            if capturer == rec.owner and loser not in in_register and names.get(loser) == rec.name:
+                unused_pairs.remove(pair)
+                turns[rec.register_index] = turn
+                sources[rec.register_index].append(f"stats:{cap_ds}@T{turn}")
+                changes.append((rec, None, "capture", loser))
+                captured_firsts.add(rec.register_index)
+                break
+
     # 1. Foundings: k-th first record of a player <-> k-th "cities built" counter row.
     built_ds, built = stat_units(snap, "TOTALCITIESBUILT")
     built_by_player: dict[int, list[int]] = defaultdict(list)
     for p, t in built:
         built_by_player[p].append(t)
-    firsts = [rs[0] for rs in by_location.values()]
+    firsts = [rs[0] for rs in by_location.values() if rs[0].register_index not in captured_firsts]
     refounds = [
         (prev, rec)
         for rs in by_location.values()
@@ -151,26 +193,7 @@ def city_events(snap: SaveSnapshot, used_moments: set[int]) -> list[Event]:
                 turns.setdefault(rec.register_index, counter_turns[i])
                 sources[rec.register_index].append(f"stats:{built_ds}@T{counter_turns[i]}")
 
-    # 2. Capture pairs: a "captured" row and a "lost" row on the same turn.
-    cap_ds, captured = stat_units(snap, "TOTALCITIESCAPTURED")
-    _, lost = stat_units(snap, "TOTALCITIESLOST")
-    capture_pairs: list[tuple[int, int, int]] = []  # (turn, capturer, loser)
-    losers_by_turn: dict[int, list[int]] = defaultdict(list)
-    for p, t in lost:
-        losers_by_turn[t].append(p)
-    for p, t in captured:
-        loser = losers_by_turn[t].pop(0) if losers_by_turn[t] else -1
-        capture_pairs.append((t, p, loser))
-    unused_pairs = list(capture_pairs)
-
-    def take_pair(capturer: int | None, loser: int) -> tuple[int, int, int] | None:
-        for pair in unused_pairs:
-            if pair[1] == capturer and pair[2] in (loser, -1):
-                unused_pairs.remove(pair)
-                return pair
-        return None
-
-    changes: list[tuple[City, City, str]] = []  # (record, previous record, kind)
+    # 2. Changes of owner between records at one location.
     for recs in by_location.values():
         for prev, rec in zip(recs, recs[1:], strict=False):
             if rec.owner == prev.owner:
@@ -179,14 +202,14 @@ def city_events(snap: SaveSnapshot, used_moments: set[int]) -> list[Event]:
             if pair:
                 turns[rec.register_index] = pair[0]
                 sources[rec.register_index].append(f"stats:{cap_ds}@T{pair[0]}")
-                changes.append((rec, prev, "capture"))
+                changes.append((rec, prev, "capture", prev.owner))
             else:
-                changes.append((rec, prev, "transfer"))
+                changes.append((rec, prev, "transfer", prev.owner))
 
     # Capital-captured moments confirm captures and add the turn if missing.
     for m in snap.moments:
         if m.type == "MOMENT_CITY_TRANSFERRED_FOREIGN_CAPITAL" and m.city_name:
-            for rec, _prev, kind in changes:
+            for rec, _prev, kind, _loser in changes:
                 if kind == "capture" and rec.name == m.city_name and rec.owner == m.player:
                     sources[rec.register_index].append(f"moment:{m.id}")
                     used_moments.add(m.id)
@@ -239,10 +262,12 @@ def city_events(snap: SaveSnapshot, used_moments: set[int]) -> list[Event]:
             )
 
     kinds: dict[str, EventType] = {"capture": "CITY_CAPTURED", "transfer": "CITY_TRANSFERRED"}
-    for rec, prev, kind in changes:
+    for rec, prev, kind, loser in changes:
         turn, rng = place(rec)
         details: dict = {"register_index": rec.register_index}
-        actors = [rec.owner, prev.owner]
+        if prev is None:
+            details["first_record_after_capture"] = True
+        actors = [rec.owner, loser]
         events.append(
             Event(
                 key=f"{kinds[kind]}:{rec.location}:{rec.register_index}",
@@ -255,7 +280,7 @@ def city_events(snap: SaveSnapshot, used_moments: set[int]) -> list[Event]:
                 y=rec.y,
                 details=details,
                 sources=[
-                    f"register:{prev.register_index}",
+                    *([f"register:{prev.register_index}"] if prev else []),
                     f"register:{rec.register_index}",
                     *sources[rec.register_index],
                 ],
@@ -322,6 +347,54 @@ def war_events(snap: SaveSnapshot) -> list[Event]:
     ]
 
 
+# -- what a moment is about ------------------------------------------------------------
+
+# Moment parameters worth naming, and the detail key each becomes on an event.
+SUBJECT_KEYS = {
+    "BUILDING": "wonder",
+    "GREAT_PERSON_INDIVIDUAL": "great_person",
+    "RELIGION": "religion",
+    "OLD_RELIGION": "old_religion",
+    "BELIEF": "belief",
+    "FEATURE": "natural_wonder",
+    "DISTRICT": "district",
+    "UNIT": "unit",
+    "IMPROVEMENT": "improvement",
+    "RESOURCE": "resource",
+    "TECHNOLOGY": "technology",
+    "CIVIC": "civic",
+    "GOVERNMENT": "government",
+    "GOVERNOR": "governor",
+    "PROJECT": "project",
+    "GREAT_WORK": "great_work",
+    "CONTINENT": "continent",
+}
+
+
+def subject_details(m: Moment) -> dict[str, str]:
+    """English names of what a moment is about, e.g. {"wonder": "Pyramids"}.
+
+    Player-named (custom) religions are left out: their name is not in the rules.
+    """
+    lookups = default_lookups()
+    out: dict[str, str] = {}
+    for key, type_name in m.subjects.items():
+        detail = SUBJECT_KEYS.get(key)
+        if detail is None or type_name.startswith("RELIGION_CUSTOM"):
+            continue
+        if detail == "wonder" and type_name not in lookups.wonders:
+            detail = "building"
+        if detail == "natural_wonder" and type_name not in lookups.natural_wonders:
+            detail = "feature"
+        out[detail] = lookups.name(type_name) or type_name
+        if detail == "great_person" and type_name in lookups.great_person_classes:
+            out["great_person_class"] = lookups.name(lookups.great_person_classes[type_name]) or ""
+    if m.type.startswith("MOMENT_RELIGION_FOUNDED") and "great_person" in out:
+        out["founder"] = out.pop("great_person")
+        out.pop("great_person_class", None)
+    return out
+
+
 # -- counters paired with moments ---------------------------------------------------
 
 
@@ -358,6 +431,7 @@ def counter_events(
                     details["first_in_world"] = True
                 if "PAST_ERA" in m.type:
                     details["from_past_era"] = True
+                details.update(subject_details(m))
             events.append(
                 Event(
                     key=f"{event_type}:{turn}:{player}:{i}",
@@ -468,7 +542,7 @@ def moment_events(snap: SaveSnapshot, used_moments: set[int]) -> list[Event]:
             city=m.city_name,
             x=m.x,
             y=m.y,
-            details={"moment_type": m.type, "name": m.name},
+            details={"moment_type": m.type, "name": m.name, **subject_details(m)},
             sources=[f"moment:{m.id}"],
         )
         for m in snap.moments

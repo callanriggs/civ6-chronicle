@@ -23,10 +23,14 @@ class ChapterDraft(BaseModel):
 
 
 class RejectedClaim(BaseModel):
-    paragraph: int
+    paragraph: int = Field(description="Index of the paragraph in the model's draft.")
     text: str
     cites: list[str]
     reasons: list[str]
+    kept_paragraph: int | None = Field(
+        None, description="Index of its paragraph in the chapter as kept; None if none of that paragraph was kept."
+    )
+    position: int | None = Field(None, description="How many kept claims of its paragraph came before it.")
 
 
 class Usage(BaseModel):

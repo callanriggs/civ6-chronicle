@@ -4,7 +4,7 @@ from civ6chronicle.lookups import humanize
 from civ6chronicle.save.cities import read_cities
 from civ6chronicle.save.container import SaveContainer
 from civ6chronicle.save.diplomacy import read_diplomacy, read_wars
-from civ6chronicle.save.moments import read_moments
+from civ6chronicle.save.moments import check_subjects, read_moments
 from civ6chronicle.save.players import current_turn, read_players, read_turn_table
 from civ6chronicle.save.summary import read_stats
 from civ6chronicle.save.tiles import TileReader
@@ -170,7 +170,45 @@ def test_moments_with_location_city_and_filtering():
 
     assert [(m.id, m.type, m.turn, m.player) for m in moments] == [
         (1, "MOMENT_RELIGION_FOUNDED", 5, 1),
-        (2, "MOMENT_WONDER_BUILT", 9, 0),
+        (2, "MOMENT_BUILDING_CONSTRUCTED_GAME_ERA_WONDER", 9, 0),
     ]
     assert moments[0].name == "Religion Founded" and moments[0].x is None and moments[0].city_name is None
     assert (moments[1].x, moments[1].y, moments[1].city_name) == (1, 1, "Kyoto")
+
+
+def test_moment_parameters_decode_row_numbers():
+    body = b.moment(
+        b.MOMENT_RELIGION, turn=5, player=1, moment_id=1, data=[(b.DATA_RELIGION, 1), (b.DATA_PERSON, 1)]
+    ) + b.moment(
+        b.MOMENT_WONDER, turn=9, player=0, moment_id=2, city_tag="LOC_CITY_NAME_KYOTO", data=[(b.DATA_BUILDING, 1)]
+    )
+    lookups = b.lookups()
+    moments = read_moments(body, lookups, current_turn=20, map_size=(2, 2))
+
+    assert moments[0].data == {"RELIGION": 1, "GREAT_PERSON_INDIVIDUAL": 1}
+    assert moments[0].subjects == {
+        "RELIGION": "RELIGION_BUDDHISM",
+        "GREAT_PERSON_INDIVIDUAL": "GREAT_PERSON_INDIVIDUAL_ZOROASTER",
+    }
+    assert moments[1].subjects == {"BUILDING": "BUILDING_PYRAMIDS"} and moments[1].city_name == "Kyoto"
+    assert check_subjects(moments, lookups) is None
+
+
+def test_moment_parameters_with_an_unknown_key_are_dropped():
+    body = b.moment(b.MOMENT_WONDER, turn=9, player=0, moment_id=2, data=[(b.DATA_BUILDING, 1), (0x12345678, 3)])
+    moments = read_moments(body, b.lookups(), current_turn=20, map_size=(2, 2))
+    assert moments[0].data == {} and moments[0].subjects == {}
+
+
+@pytest.mark.parametrize(
+    ("type_hash", "data", "problem"),
+    [
+        (b.MOMENT_WONDER, [(b.DATA_BUILDING, 0)], "BUILDING_MONUMENT"),  # a wonder moment naming a non-wonder
+        (b.MOMENT_RELIGION, [(b.DATA_RELIGION, 1), (b.DATA_PERSON, 0)], "EUCLID"),  # founded by a scientist
+    ],
+)
+def test_subjects_from_other_game_rules_are_caught(type_hash, data, problem):
+    body = b.moment(type_hash, turn=9, player=0, moment_id=2, data=data)
+    lookups = b.lookups()
+    moments = read_moments(body, lookups, current_turn=20, map_size=(2, 2))
+    assert problem in (check_subjects(moments, lookups) or "")
